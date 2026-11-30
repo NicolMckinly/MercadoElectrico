@@ -1,22 +1,28 @@
 # =====================================================================
 # DESPERTADOR DEL REPORTE SEMANAL (solo mercado secundario)
 # ---------------------------------------------------------------------
-# Cada lunes a las 10:00 a. m. (hora Colombia):
-#   1. El robot descarga SOLO el tablero del mercado secundario.
-#   2. Guarda el archivo nuevo en GitHub.
-#   3. Arma el reporte de la semana anterior (lunes a domingo) y lo envía.
-# El reporte mensual tiene su propio despertador y no cambia.
+# Quién lo despierta:
+#   1. cron-job.org, cada lunes a las 8:00 a. m. (hora Colombia), en punto.
+#      (El despertador propio de GitHub llegaba con 8 a 11 horas de retraso.)
+#   2. El despertador de GitHub, como RESPALDO, por si algún lunes
+#      cron-job.org falla.
+#   3. Tú, con el botón "Run workflow".
+#
+# Para que no se envíe dos veces: cuando el reporte de una semana sale,
+# se guarda una "constancia" en reporte-gas/enviados/. Si después llega
+# otro intento AUTOMÁTICO para esa misma semana, ve la constancia y no hace
+# nada. El botón manual siempre envía (por si quieres reenviarlo).
 # =====================================================================
 
 name: Reporte semanal mercado secundario
 
 on:
-  # Cada lunes a las 15:00 hora universal = 10:00 a. m. en Colombia.
-  #   "0 15 * * 1" = minuto 0, hora 15, cualquier día, cualquier mes, lunes (1).
+  # Respaldo: lunes a las 13:30 hora universal (8:30 a. m. Colombia).
+  # Casi siempre llega tarde; si cron-job.org ya lo envió, no hace nada.
   schedule:
-    - cron: "0 15 * * 1"
+    - cron: "30 13 * * 1"
 
-  # Botón manual "Run workflow".
+  # Botón manual y llamado de cron-job.org.
   workflow_dispatch:
     inputs:
       semana:
@@ -27,9 +33,19 @@ on:
         description: "Solo probar el robot (descarga datos, no envía correo)"
         type: boolean
         default: false
+      automatico:
+        description: "Uso interno de cron-job.org (déjalo sin marcar)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+
+# Si dos llamados llegan al mismo tiempo, el segundo espera a que termine el
+# primero (así alcanza a ver la constancia y no envía doble).
+concurrency:
+  group: reporte-semanal
+  cancel-in-progress: false
 
 jobs:
   semanal:
@@ -48,15 +64,39 @@ jobs:
 
       - run: pip install -r requirements.txt
 
+      # ¿Ya se envió el reporte de esta semana? (solo importa en los automáticos)
+      - name: ¿Ya se envió esta semana?
+        id: control
+        env:
+          SEMANA_ELEGIDA: ${{ github.event.inputs.semana }}
+          AUTOMATICO: ${{ github.event_name == 'schedule' || inputs.automatico == true }}
+        run: |
+          git pull --quiet
+          if [ -n "$SEMANA_ELEGIDA" ]; then
+            SEMANA=$(python -c "import pandas as pd; print(pd.Period('$SEMANA_ELEGIDA', 'W-SUN').start_time.date())")
+          else
+            SEMANA=$(python -c "import pandas as pd; from datetime import date; print((pd.Period(date.today(), 'W-SUN') - 1).start_time.date())")
+          fi
+          echo "semana=$SEMANA" >> "$GITHUB_OUTPUT"
+          if [ "$AUTOMATICO" = "true" ] && [ -f "enviados/semanal_$SEMANA.txt" ]; then
+            echo "El reporte de la semana del $SEMANA ya se envió. No hago nada."
+            echo "seguir=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "seguir=si" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Instalar navegador para el robot
+        if: steps.control.outputs.seguir == 'si'
         run: python -m playwright install --with-deps chromium
 
       - name: Robot descarga el mercado secundario
         id: descarga
+        if: steps.control.outputs.seguir == 'si'
         continue-on-error: true
         run: python descargar_bec.py --solo secundario
 
       - name: Guardar datos nuevos en el repositorio
+        if: steps.control.outputs.seguir == 'si'
         run: |
           git config user.name "robot-reporte-gas"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -70,7 +110,8 @@ jobs:
           fi
 
       - name: Generar y enviar reporte semanal
-        if: inputs.solo_descargar != true
+        id: envio
+        if: steps.control.outputs.seguir == 'si' && inputs.solo_descargar != true
         env:
           GMAIL_USUARIO: ${{ secrets.CORREO_REMITENTE }}
           GMAIL_CLAVE_APP: ${{ secrets.CORREO_CONTRASENA_APP }}
@@ -83,6 +124,19 @@ jobs:
           else
             python reporte_semanal_secundario.py --enviar
           fi
+
+      # Dejamos la constancia de que el reporte de esta semana ya salió.
+      - name: Guardar constancia de envío
+        if: steps.envio.outcome == 'success'
+        run: |
+          git config user.name "robot-reporte-gas"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          mkdir -p enviados
+          echo "Reporte semanal enviado el $(date '+%Y-%m-%d %H:%M') (hora Colombia) por: ${{ github.event_name }}" > "enviados/semanal_${{ steps.control.outputs.semana }}.txt"
+          git add enviados/
+          git commit -m "Constancia: semanal de la semana del ${{ steps.control.outputs.semana }} enviado"
+          git pull --rebase
+          git push
 
       - uses: actions/upload-artifact@v4
         if: always()

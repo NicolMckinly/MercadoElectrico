@@ -169,6 +169,23 @@ def ejecutar_proceso_diario():
     except Exception as error:
         print("ERROR en Precio de Escasez: " + str(error))
 
+    # Valor manual del mes en curso (tomado del Excel de XM y escrito en
+    # precio_escasez_manual.txt). Se guarda con la fecha de hoy para que
+    # sea el valor mas reciente y el informe lo use desde el dia 1 del
+    # mes, aunque la API de XM todavia no tenga el dato del mes nuevo.
+    try:
+        from precio_escasez_manual import obtener_precio_escasez_manual_del_mes
+        from base_datos import guardar_precio_escasez
+
+        valor_manual = obtener_precio_escasez_manual_del_mes(hoy)
+        if valor_manual is not None:
+            print("Usando Precio de Escasez manual del mes " + hoy.strftime("%Y-%m") + ": " + str(valor_manual))
+            guardar_precio_escasez(hoy.strftime("%Y-%m-%d"), valor_manual)
+        else:
+            print("No hay Precio de Escasez manual para " + hoy.strftime("%Y-%m") + "; se usa el de la API de XM.")
+    except Exception as error:
+        print("ERROR leyendo Precio de Escasez manual: " + str(error))
+
     # ---------- 4. Generar informe PDF (incluye los graficos) ----------
     print("\n--- PASO 4: Generando informe PDF ---")
     ruta_informe = None

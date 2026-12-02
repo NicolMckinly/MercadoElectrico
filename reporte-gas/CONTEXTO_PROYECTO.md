@@ -230,6 +230,48 @@ solo el lado derecho en el YAML (`${{ secrets.NOMBRE }}`).
 - No tiene despertador; se corre a mano o se le puede crear uno con botón
   manual si el usuario lo pide.
 
+## Informe mensual de ENERGÍA INYECTADA (agregado el 02/12/2026)
+
+- Información operativa (lo que FLUYE, no lo contratado). BEC → Información
+  Operativa → Producción → Energía Inyectada
+  (https://www.bmcbec.com.co/informaci%C3%B3n-operativa/energ%C3%ADa-inyectada).
+  Tabla sin título: Fecha | Tipo de Producción (NACIONAL/IMPORTADO) | Punto
+  de Entrega | Fuente (campo) | Energía (MBTU, diaria). El tablero muestra
+  siempre los últimos 12 meses (no hay que poner fechas) y trae un filtro
+  por defecto "Punto de Entrega no es SPEC_CGI". El BEC la actualiza en los
+  primeros 5 días hábiles de cada mes.
+- Puntos PROPIOS de este informe (constante `PUNTOS` en el archivo, NO usa
+  config.PUNTOS_SEGUIMIENTO): Cusiana, Cupiagua (incluye "PK8 CUPIAGUA", siempre
+  en 0; ~93 GBTUD/día en oct-2026), Floreña y Cartagena (GNL importado) = SPEC.
+  Mamonal se quitó a pedido del usuario (02/12/2026): no existe en la energía
+  inyectada porque es punto de entrega. Los otros informes NO cambiaron.
+  Color Cupiagua #0E9F8E (paleta de 4 validada).
+  Existe un "punto" "No Inyectado al SNT" (campos aislados, ~104 GBTUD/día
+  en oct-2026): se excluye del total del SNT y se menciona aparte.
+- `reporte_energia_inyectada.py`: `leer_energia`, `--mes`, `--enviar`,
+  `--ya-enviado` (sale con código 0 si `datos/energia_inyectada.xlsx` ya trae
+  el mes completo). Si el BEC aún no publicó el mes completo, no hace nada.
+  Contenido: cuadro resumen (promedio diario, vs. mes anterior, vs. 12
+  meses, mín.–máx., % del total), país nacional vs. importado (barras
+  apiladas 12 meses), gráficas pequeñas por punto (día por día y 12 meses;
+  separadas porque las escalas son muy distintas), frases por punto.
+  Alertas: promedio ±15 % vs. 12 meses; días con menos del 50 % del promedio.
+  Colores propios validados (Cusiana #2F6BD8, Floreña #C2410C, SPEC #7C3AED).
+- SIN archivo de constancia (el usuario no la quiso): la señal de "ya se
+  envió" es el propio `datos/energia_inyectada.xlsx`, que solo se guarda en
+  el repo cuando se envía el informe del mes pasado.
+- Robot: `descargar_bec.py --solo energia` (ficha con `ancla: "Energía (MBTU)"`
+  y `solo_si_se_pide: True`, así sin --solo sigue bajando solo primario y
+  secundario). `esperar_tabla`, `abrir_tablero` y `abrir_menu_de_la_tabla`
+  aceptan `ancla` (por defecto "Tabla de resultados").
+- Despertador: `.github/workflows/reporte_gas_energia.yml`, respaldo
+  `17 13,19 1-10 * *`; cron-job.org días 1–10 a las 8:00 y 14:00 Bogotá con
+  body `{"ref":"master","inputs":{"automatico":"true"}}`. Destinatario por
+  defecto: `CORREO_PERSONAL` ("Solo a mí"; el usuario no eligió grupo).
+- Hallazgo útil: Floreña inyecta ~10 GBTUD/día (oct-2026, bajando), así que
+  los 20 GBTUD interrumpibles negociados en el secundario el 27/11/2026 son
+  el doble de su producción diaria.
+
 ## Pendientes (en orden sugerido)
 
 1. ~~Prueba real del correo~~: hecha, funcionó.

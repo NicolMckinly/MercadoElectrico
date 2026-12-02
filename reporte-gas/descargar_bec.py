@@ -96,12 +96,16 @@ def encontrar_tablero(pagina):
     raise RuntimeError("No encontré el tablero de Power BI en la página.")
 
 
-def esperar_tabla(tablero, espera):
-    """Espera a que aparezca el título "Tabla de resultados" en el tablero."""
-    tablero.get_by_text("Tabla de resultados", exact=True).last.wait_for(timeout=espera)
+def esperar_tabla(tablero, espera, ancla="Tabla de resultados"):
+    """Espera a que aparezca en el tablero el texto que marca la tabla.
+
+    En los tableros de contratos es el título "Tabla de resultados"; en el de
+    energía inyectada (que no tiene título) es un encabezado de la tabla.
+    """
+    tablero.get_by_text(ancla, exact=True).last.wait_for(timeout=espera)
 
 
-def abrir_tablero(pagina, foto):
+def abrir_tablero(pagina, foto, ancla="Tabla de resultados"):
     """Deja el tablero listo para trabajar. Tiene un plan A y un plan B.
 
     Plan A: trabajar DENTRO de la página del BEC. Algunos tableros solo
@@ -116,14 +120,14 @@ def abrir_tablero(pagina, foto):
     tablero = marco.content_frame          # "mirar dentro del marco"
     try:
         print("   plan A: trabajar dentro de la página del BEC...")
-        esperar_tabla(tablero, ESPERA_LARGA)
+        esperar_tabla(tablero, ESPERA_LARGA, ancla)
         foto.tomar("tablero_dentro_de_la_pagina")
         return tablero
     except Exception:
         foto.tomar("plan_A_no_funciono")
         print("   el plan A no funcionó; plan B: abrir el tablero aparte...")
     pagina.goto(direccion, timeout=ESPERA_LARGA)
-    esperar_tabla(pagina, ESPERA_LARGA)
+    esperar_tabla(pagina, ESPERA_LARGA, ancla)
     foto.tomar("tablero_aparte")
     return pagina
 
@@ -238,10 +242,10 @@ def esconder_menu_del_bec(pagina):
         pass
 
 
-def abrir_menu_de_la_tabla(pagina, tablero, foto):
-    """Pasa el mouse sobre la Tabla de resultados y abre su menú "…"."""
+def abrir_menu_de_la_tabla(pagina, tablero, foto, ancla="Tabla de resultados"):
+    """Pasa el mouse sobre la tabla (buscándola por su texto ancla) y abre su menú "…"."""
     cerrar_ventanitas(pagina, tablero)       # que nada tape la tabla
-    titulo = tablero.get_by_text("Tabla de resultados", exact=True).last
+    titulo = tablero.get_by_text(ancla, exact=True).last
     titulo.wait_for(timeout=ESPERA_LARGA)
     titulo.hover()                       # al pasar el mouse aparecen los botones
     pagina.wait_for_timeout(1_500)
@@ -309,6 +313,22 @@ def revisar_secundario(ruta):
           f"meses de {tabla['mes'].min()} a {tabla['mes'].max()}")
 
 
+URL_BEC_ENERGIA = ("https://www.bmcbec.com.co/informaci%C3%B3n-operativa/"
+                   "energ%C3%ADa-inyectada")
+
+
+def revisar_energia(ruta):
+    """Comprueba que el archivo de ENERGÍA INYECTADA sea el correcto."""
+    from reporte_energia_inyectada import leer_energia
+    tabla = leer_energia(ruta)
+    if len(tabla) < 1000:
+        raise RuntimeError(f"El archivo tiene muy pocas filas ({len(tabla)}).")
+    if tabla["punto"].nunique() < 5:
+        raise RuntimeError("El archivo trae muy pocos puntos; parece que quedó filtrado.")
+    print(f"   archivo revisado: {len(tabla)} filas, {tabla['punto'].nunique()} puntos, "
+          f"días del {tabla['fecha'].min():%d/%m/%Y} al {tabla['fecha'].max():%d/%m/%Y}")
+
+
 # Las "fichas" de cada mercado: qué página abrir, qué hacer y dónde guardar.
 hoy = date.today()
 MERCADOS = [
@@ -323,6 +343,14 @@ MERCADOS = [
      "fechas": (date(hoy.year - 2, 1, 1), hoy),
      "destino": os.path.join(config.CARPETA_DATOS, "secundario.xlsx"),
      "revisar": revisar_secundario},
+    # Energía inyectada (información operativa). Solo se descarga si se pide
+    # con --solo energia, así los otros reportes no cambian en nada.
+    # Este tablero ya trae los últimos 12 meses: no hay que poner fechas.
+    {"nombre": "energia", "url": URL_BEC_ENERGIA,
+     "pestana_puntos": False, "fechas": None, "solo_si_se_pide": True,
+     "ancla": "Energía (MBTU)",          # encabezado de la tabla (no tiene título)
+     "destino": os.path.join(config.CARPETA_DATOS, "energia_inyectada.xlsx"),
+     "revisar": revisar_energia},
 ]
 
 
@@ -342,7 +370,8 @@ def descargar_mercado(navegador, ficha):
         foto.tomar("pagina_bec")
 
         print("2. Buscando el tablero de Power BI...")
-        tablero = abrir_tablero(pagina, foto)
+        ancla = ficha.get("ancla", "Tabla de resultados")
+        tablero = abrir_tablero(pagina, foto, ancla)
 
         if ficha["pestana_puntos"]:
             print("3. Entrando a la pestaña Puntos...")
@@ -352,7 +381,7 @@ def descargar_mercado(navegador, ficha):
             poner_fechas(pagina, tablero, foto, *ficha["fechas"])
 
         print("4. Abriendo el menú de la tabla...")
-        abrir_menu_de_la_tabla(pagina, tablero, foto)
+        abrir_menu_de_la_tabla(pagina, tablero, foto, ancla)
 
         print("5. Exportando los datos...")
         exportar(pagina, tablero, foto, temporal)
@@ -380,11 +409,15 @@ def main():
     # Opción --solo: para el reporte semanal solo hace falta el secundario.
     #   python descargar_bec.py                    -> los dos mercados
     #   python descargar_bec.py --solo secundario  -> solo el secundario
+    #   python descargar_bec.py --solo energia     -> solo la energía inyectada
     lector = argparse.ArgumentParser(description="Robot que descarga datos del BEC")
     lector.add_argument("--solo", choices=[f["nombre"] for f in MERCADOS],
                         help="descargar solo este mercado")
     opciones = lector.parse_args()
-    fichas = [f for f in MERCADOS if not opciones.solo or f["nombre"] == opciones.solo]
+    if opciones.solo:
+        fichas = [f for f in MERCADOS if f["nombre"] == opciones.solo]
+    else:
+        fichas = [f for f in MERCADOS if not f.get("solo_si_se_pide")]
 
     print("ROBOT: voy por los datos al BEC...")
     estado = {}

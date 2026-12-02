@@ -13,6 +13,7 @@ con seguimiento a los puntos de entrega **Cusiana, Floreña y Cartagena (GNL imp
 | `calendario.py` | Calcula el último día hábil del mes (con festivos de Colombia). |
 | `.github/workflows/reporte_mensual.yml` | El "despertador" de GitHub Actions. |
 | `reporte_semanal_secundario.py` | Reporte SEMANAL del mercado secundario (cada lunes). |
+| `reporte_energia_inyectada.py` | Informe mensual de energía inyectada (lo que entra físicamente al SNT). |
 | `descargar_bec.py` | El robot que descarga los datos del BEC solo. |
 | `enviar_correo.py` | El cartero: envía el reporte por Gmail. |
 | `config.py` | El panel de control: rutas, puntos de la Orinoquía, alertas, colores. |

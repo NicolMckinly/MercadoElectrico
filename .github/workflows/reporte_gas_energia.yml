@@ -1,0 +1,140 @@
+# =====================================================================
+# INFORME MENSUAL DE ENERGÍA INYECTADA (información operativa)
+# ---------------------------------------------------------------------
+# El BEC publica la energía inyectada del mes anterior en los primeros 5
+# días hábiles de cada mes. Por eso este informe se revisa del día 1 al 10,
+# a las 8:00 a. m. y a las 2:00 p. m. (lo despierta cron-job.org; el
+# despertador de GitHub queda de respaldo).
+#
+# Cada vez que se despierta:
+#   1. Si el archivo guardado en GitHub ya trae el mes pasado completo,
+#      quiere decir que el informe ya se envió: no hace nada.
+#   2. Si no, el robot descarga los datos del BEC.
+#   3. Si el BEC ya publicó el mes completo, arma el informe y lo envía, y
+#      guarda el archivo nuevo (así las siguientes veces sabe que ya salió).
+#      Si todavía no lo publicó, no hace nada y vuelve a revisar después.
+#
+# No cambia nada de los otros informes.
+# =====================================================================
+
+name: Informe energía inyectada
+
+on:
+  # Respaldo: días 1 al 10, 8:17 a. m. y 2:17 p. m. hora Colombia.
+  schedule:
+    - cron: "17 13,19 1-10 * *"
+
+  # Botón manual y llamado de cron-job.org.
+  workflow_dispatch:
+    inputs:
+      mes:
+        description: "Mes a reportar (AAAA-MM). Vacío = el mes pasado"
+        required: false
+        default: ""
+      destinatarios:
+        description: "¿A quién se envía?"
+        type: choice
+        options:
+          - "Solo a mí"
+          - "Grupo de energía inyectada"
+          - "Grupo del reporte mensual"
+          - "Grupo del reporte semanal"
+        default: "Solo a mí"
+      automatico:
+        description: "Uso interno de cron-job.org (déjalo sin marcar)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: informe-energia
+  cancel-in-progress: false
+
+jobs:
+  energia:
+    runs-on: ubuntu-latest
+    env:
+      TZ: America/Bogota
+    defaults:
+      run:
+        working-directory: reporte-gas
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r requirements.txt
+
+      # ¿Ya se envió? Solo importa en los llamados automáticos.
+      - name: ¿Ya se envió el informe del mes pasado?
+        id: control
+        env:
+          AUTOMATICO: ${{ github.event_name == 'schedule' || inputs.automatico == true }}
+        run: |
+          git pull --quiet
+          if [ "$AUTOMATICO" = "true" ] && python reporte_energia_inyectada.py --ya-enviado; then
+            echo "Ya se envió. No hago nada."
+            echo "seguir=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "seguir=si" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Instalar navegador para el robot
+        if: steps.control.outputs.seguir == 'si'
+        run: python -m playwright install --with-deps chromium
+
+      - name: Robot descarga la energía inyectada
+        if: steps.control.outputs.seguir == 'si'
+        continue-on-error: true
+        run: python descargar_bec.py --solo energia
+
+      - name: Generar y enviar el informe (si el BEC ya publicó)
+        id: informe
+        if: steps.control.outputs.seguir == 'si'
+        env:
+          GMAIL_USUARIO: ${{ secrets.CORREO_REMITENTE }}
+          GMAIL_CLAVE_APP: ${{ secrets.CORREO_CONTRASENA_APP }}
+          # Los envíos AUTOMÁTICOS van al grupo de energía inyectada (secreto
+          # CORREO_DESTINO_ENERGIA). Con el botón manual, al grupo que elijas.
+          CORREO_DESTINO: ${{ (github.event_name == 'schedule' || inputs.automatico == true || inputs.destinatarios == 'Grupo de energía inyectada') && secrets.CORREO_DESTINO_ENERGIA || inputs.destinatarios == 'Grupo del reporte semanal' && secrets.CORREO_DESTINO_SEMANAL || inputs.destinatarios == 'Grupo del reporte mensual' && secrets.CORREO_DESTINO_GAS || secrets.CORREO_PERSONAL }}
+          MES_ELEGIDO: ${{ github.event.inputs.mes }}
+        run: |
+          if [ -n "$MES_ELEGIDO" ]; then
+            python reporte_energia_inyectada.py --mes "$MES_ELEGIDO" --enviar
+          else
+            python reporte_energia_inyectada.py --enviar
+          fi
+
+      # Guardamos el archivo nuevo solo si se envió el informe del mes pasado:
+      # ese archivo es la señal de "ya se envió" para las siguientes veces.
+      - name: Guardar datos en el repositorio
+        if: steps.informe.outputs.enviado == 'si' && github.event.inputs.mes == ''
+        run: |
+          git config user.name "robot-reporte-gas"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add datos/energia_inyectada.xlsx
+          if git diff --cached --quiet; then
+            echo "Los datos no cambiaron."
+          else
+            git commit -m "Datos BEC energía inyectada actualizados $(date +%Y-%m-%d)"
+            git pull --rebase
+            git push
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fotos-del-robot-energia
+          path: reporte-gas/capturas/
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: informe-energia
+          path: reporte-gas/salida/
+          if-no-files-found: ignore

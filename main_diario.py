@@ -169,22 +169,27 @@ def ejecutar_proceso_diario():
     except Exception as error:
         print("ERROR en Precio de Escasez: " + str(error))
 
-    # Valor manual del mes en curso (tomado del Excel de XM y escrito en
-    # precio_escasez_manual.txt). Se guarda con la fecha de hoy para que
-    # sea el valor mas reciente y el informe lo use desde el dia 1 del
-    # mes, aunque la API de XM todavia no tenga el dato del mes nuevo.
+    # Si la API de XM aun no trae el valor del mes en curso (pasa los
+    # primeros dias de cada mes), se toma del Excel "PrecioEscasez" que
+    # XM publica en su pagina a finales del mes anterior. Solo se
+    # descarga cuando hace falta, para no gastar minutos de GitHub.
     try:
-        from precio_escasez_manual import obtener_precio_escasez_manual_del_mes
-        from base_datos import guardar_precio_escasez
+        from base_datos import consultar_precio_escasez_mas_reciente, guardar_precio_escasez
 
-        valor_manual = obtener_precio_escasez_manual_del_mes(hoy)
-        if valor_manual is not None:
-            print("Usando Precio de Escasez manual del mes " + hoy.strftime("%Y-%m") + ": " + str(valor_manual))
-            guardar_precio_escasez(hoy.strftime("%Y-%m-%d"), valor_manual)
-        else:
-            print("No hay Precio de Escasez manual para " + hoy.strftime("%Y-%m") + "; se usa el de la API de XM.")
+        fecha_guardada, _ = consultar_precio_escasez_mas_reciente()
+        mes_actual = hoy.strftime("%Y-%m")
+        if fecha_guardada is None or str(fecha_guardada)[:7] < mes_actual:
+            print("La API aun no tiene el Precio de Escasez de " + mes_actual + "; se busca en el Excel de XM...")
+            from precio_escasez_excel import obtener_precio_escasez_excel
+
+            anio_excel, mes_excel, valor_excel = obtener_precio_escasez_excel()
+            if valor_excel is not None and (anio_excel, mes_excel) == (hoy.year, hoy.month):
+                print("PME del Excel para " + mes_actual + ": " + str(valor_excel))
+                guardar_precio_escasez(hoy.strftime("%Y-%m-%d"), valor_excel)
+            elif valor_excel is not None:
+                print("El Excel corresponde a " + str(anio_excel) + "-" + str(mes_excel).zfill(2) + ", no al mes actual; no se usa.")
     except Exception as error:
-        print("ERROR leyendo Precio de Escasez manual: " + str(error))
+        print("ERROR obteniendo Precio de Escasez del Excel: " + str(error))
 
     # ---------- 4. Generar informe PDF (incluye los graficos) ----------
     print("\n--- PASO 4: Generando informe PDF ---")

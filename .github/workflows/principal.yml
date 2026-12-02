@@ -16,7 +16,7 @@ jobs:
           python-version: '3.11'
       - name: Instalar dependencias
         run: |
-          pip install pandas==2.2.3 pydataxm matplotlib reportlab python-dotenv requests openpyxl beautifulsoup4 holidays
+          pip install pandas==2.2.3 pydataxm matplotlib reportlab python-dotenv requests openpyxl beautifulsoup4 holidays selenium xlrd lxml
       - name: Crear archivo de credenciales
         run: |
           echo "CORREO_DESTINO=${{ secrets.CORREO_DESTINO }}" >> .env

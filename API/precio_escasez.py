@@ -81,8 +81,19 @@ def obtener_precio_escasez_reciente():
         Una tupla (fecha_texto, valor) o (None, None) si no se
         pudo obtener ningun dato.
     """
-    fecha_fin = datetime.now()
-    fecha_inicio = fecha_fin - timedelta(days=10)
+    hoy = datetime.now()
+    fecha_inicio = hoy - timedelta(days=10)
+
+    # XM publica el Precio de Escasez del mes siguiente hacia el final
+    # del mes anterior (ej: el de diciembre sale el 29 de noviembre),
+    # pero en la API diaria los dias aparecen con unos 3 dias de rezago.
+    # Por eso se pide hasta el ULTIMO dia del mes actual: si XM ya
+    # cargo valores del mes vigente, los tomamos de una vez.
+    if hoy.month == 12:
+        primero_mes_siguiente = datetime(hoy.year + 1, 1, 1)
+    else:
+        primero_mes_siguiente = datetime(hoy.year, hoy.month + 1, 1)
+    fecha_fin = primero_mes_siguiente - timedelta(days=1)
 
     cuerpo_peticion = {
         "MetricId": "PrecEscaMarg",

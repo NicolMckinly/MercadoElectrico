@@ -47,6 +47,7 @@ el documento PDF final.
 
 import sys
 import os
+from datetime import datetime
 
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.units import cm
@@ -178,7 +179,7 @@ def generar_informe_diario():
     ruta_grafico_comparacion = generar_grafico_comparacion_imar_bolsa()
     tabla_imar = obtener_tabla_imar_siguiente_dia()
     ruta_grafico_imar = generar_grafico_imar_siguiente_dia(tabla_imar)
-    _, valor_escasez = consultar_precio_escasez_mas_reciente()
+    fecha_escasez, valor_escasez = consultar_precio_escasez_mas_reciente()
 
     hoy = ahora_colombia()
     nombre_archivo = "Informe_Diario_PrecioBolsa_" + hoy.strftime("%Y_%m_%d") + ".pdf"
@@ -236,8 +237,21 @@ def generar_informe_diario():
         COLOR_ACENTO_PRECIO
     )
 
+    # El Precio de Escasez es mensual. La tarjeta indica a que mes
+    # corresponde el valor, para que no se confunda: los primeros dias
+    # de cada mes XM todavia no ha cargado el valor del mes nuevo en
+    # su API y se muestra el ultimo disponible (el del mes anterior).
+    titulo_escasez = "Precio de Escasez"
+    if fecha_escasez is not None:
+        try:
+            fecha_valor_escasez = datetime.strptime(str(fecha_escasez)[:10], "%Y-%m-%d")
+            mes_corto = MESES_EN_ESPANOL_LARGO[fecha_valor_escasez.month][:3]
+            titulo_escasez = "Precio de Escasez (" + mes_corto + ")"
+        except ValueError:
+            pass
+
     tarjeta_escasez = _crear_tarjeta_kpi(
-        "Precio de Escasez",
+        titulo_escasez,
         "{:.0f}".format(valor_escasez) + " $/kWh" if valor_escasez is not None else "N/D",
         COLOR_ACENTO_ESCASEZ
     )

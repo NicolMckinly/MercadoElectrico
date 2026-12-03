@@ -394,7 +394,7 @@ def main():
 
     pie = (f"<p style='margin:0'>Archivo leído: energia_inyectada.xlsx, con datos del "
            f"{tabla['fecha'].min():%d/%m/%Y} al {ultimo:%d/%m/%Y}.</p>")
-    piezas = dict(titulo=f"Energía inyectada al SNT: {mes_bonito(mes)}",
+    piezas = dict(titulo=f"Reporte operativo mensual de gas natural: {mes_bonito(mes)}",
                   subtitulo=(f"Informe mensual · Información operativa · "
                              f"{' · '.join(PUNTOS)} · corte al {hoy:%d/%m/%Y}"),
                   avisos=[], alertas=alertas, pie=pie, prueba=False,
@@ -413,9 +413,7 @@ def main():
         if acceso is None:
             raise SystemExit("No encontré GMAIL_USUARIO, GMAIL_CLAVE_APP o CORREO_DESTINO.")
         usuario, clave, destino = acceso
-        asunto = f"Energía inyectada al SNT: {mes_bonito(mes)}"
-        if alertas:
-            asunto += f" ({len(alertas)} alerta{'s' if len(alertas) > 1 else ''})"
+        asunto = f"Reporte operativo mensual de gas natural: {mes_bonito(mes)}"
         correo = enviar_correo.armar_correo(asunto, armar_html(**piezas, cuerpo=cuerpo(lambda n: f"cid:{n}")),
                                             imagenes, remitente=usuario, destino=destino, adjunto=ruta)
         enviar_correo.enviar(correo, usuario, clave)

@@ -387,7 +387,7 @@ def main():
             raise SystemExit(1)
         usuario, clave, destino = acceso
         html_correo = armar_html(**piezas, cuerpo=cuerpo(lambda n: f"cid:{n}"))
-        asunto = f"Mercado secundario de gas: semana {semana_bonita(semana)}"
+        asunto = f"Reporte semanal transaccional de gas natural: semana {semana_bonita(semana)}"
         if avisos and "No pude descargar" in avisos[0]:
             asunto = "[DATOS SIN ACTUALIZAR] " + asunto
         if alertas:

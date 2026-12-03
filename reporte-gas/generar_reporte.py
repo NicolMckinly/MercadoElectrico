@@ -1069,7 +1069,7 @@ def main():
     titulo_mes = mes_bonito(mes)
     mercados_txt = "Mercados primario y secundario" if sec is not None else "Mercado primario"
     piezas = dict(
-        titulo=f"Contratos de gas natural: {titulo_mes}",
+        titulo=f"Reporte mensual transaccional de gas natural: {titulo_mes}",
         subtitulo=(f"Reporte mensual · {mercados_txt} · "
                    f"{' · '.join(config.PUNTOS_SEGUIMIENTO)} · corte al {hoy:%d/%m/%Y}"),
         avisos=avisos, alertas=alertas, pie=pie_html(mercados, leidos),
@@ -1095,13 +1095,11 @@ def main():
         usuario, clave, destino = acceso
         # Versión CORREO: imágenes aparte; el HTML las llama por su etiqueta.
         html_correo = armar_html(**piezas, cuerpo=cuerpo(lambda n: f"cid:{n}"))
-        asunto = f"Reporte mensual de gas natural: {titulo_mes}"
+        asunto = f"Reporte mensual transaccional de gas natural: {titulo_mes}"
         if opciones.prueba:
             asunto = "[PRUEBA] " + asunto
         if "fallo" in estado.values():
             asunto = "[DATOS SIN ACTUALIZAR] " + asunto
-        if alertas:
-            asunto += f" ({len(alertas)} alerta{'s' if len(alertas) > 1 else ''})"
         correo = enviar_correo.armar_correo(asunto, html_correo, imagenes,
                                             remitente=usuario, destino=destino,
                                             adjunto=ruta)

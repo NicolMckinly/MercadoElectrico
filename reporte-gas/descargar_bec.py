@@ -204,7 +204,7 @@ def cerrar_ventanitas(pagina, tablero):
     Power BI deja un "vidrio" transparente encima de todo mientras una
     ventanita está abierta (se llama cdk-overlay-backdrop). No se ve, pero no
     deja tocar nada. Lo quitamos probando, en orden:
-      1. hacer clic en el vidrio (como hacer clic "afuera" de un menú);
+      1. hacer clic en una esquina del vidrio (como hacer clic "afuera");
       2. presionar Escape;
       3. si sigue ahí, quitarlo a la fuerza (solo en el navegador del robot).
     """
@@ -214,7 +214,10 @@ def cerrar_ventanitas(pagina, tablero):
         if not visibles:
             return
         try:
-            visibles[-1].click(timeout=3_000, force=True)
+            # Clic en la ESQUINA de arriba a la izquierda, nunca en el medio.
+            # Lección de la segunda corrida real: un clic en el medio cayó sobre
+            # una barra de la gráfica y filtró todo el tablero a un solo día.
+            visibles[-1].click(timeout=3_000, force=True, position={"x": 3, "y": 3})
         except Exception:
             pass
         pagina.wait_for_timeout(700)
@@ -242,33 +245,61 @@ def esconder_menu_del_bec(pagina):
         pass
 
 
-def abrir_menu_de_la_tabla(pagina, tablero, foto, ancla="Tabla de resultados"):
-    """Pasa el mouse sobre la tabla (buscándola por su texto ancla) y abre su menú "…"."""
+def opcion_visible(tablero, texto):
+    """La opción con ese texto que se VE en pantalla (o None).
+
+    Puede haber varias opciones "Exportar datos" en la página (una por cada
+    menú), pero solo la del menú abierto está a la vista.
+    """
+    for opcion in tablero.get_by_text(texto).all():
+        try:
+            if opcion.is_visible():
+                return opcion
+        except Exception:
+            pass
+    return None
+
+
+def limpiar_seleccion(pagina, tablero):
+    """Quita cualquier filtro por selección haciendo clic en un lugar vacío.
+
+    En Power BI, si alguien hace clic en una barra de una gráfica, todo el
+    tablero queda filtrado a esa barra. Un clic en un espacio vacío lo quita.
+    """
+    try:
+        tablero.locator("body").click(position={"x": 4, "y": 4}, timeout=3_000)
+    except Exception:
+        pass
+    pagina.wait_for_timeout(1_500)
+
+
+def exportar_tabla(pagina, tablero, foto, ancla, ruta_temporal, revisar):
+    """Encuentra el «…» de la tabla, exporta sus datos y revisa el archivo.
+
+    Lecciones de las corridas reales en el tablero de energía:
+      - la página tiene varios «…» (el del panel Filtros, el de la gráfica, el
+        de la tabla). El de la gráfica también tiene "Exportar datos", pero
+        exporta la gráfica, no la tabla;
+      - por eso probamos los «…» del más cercano al encabezado de la tabla al
+        más lejano, exportamos y REVISAMOS el archivo. Si no es el de la
+        tabla, lo descartamos y probamos el siguiente.
+    """
     cerrar_ventanitas(pagina, tablero)       # que nada tape la tabla
+    limpiar_seleccion(pagina, tablero)       # que el tablero no quede filtrado
     titulo = tablero.get_by_text(ancla, exact=True).last
     titulo.wait_for(timeout=ESPERA_LARGA)
-
-    # El "cuadro" completo de la tabla (en Power BI cada gráfica o tabla vive
-    # en su propio contenedor). Si no lo encontramos, usamos el texto ancla.
-    contenedor = titulo.locator("xpath=ancestor::*[contains(@class,'visualContainer') or "
-                                "contains(@class,'visual-container')][1]")
-    caja = (contenedor.bounding_box() if contenedor.count() else None) or titulo.bounding_box()
-    esquina = {"x": caja["x"] + caja["width"] - 15, "y": caja["y"] + 10}
+    caja = titulo.bounding_box()
+    # El «…» de una tabla aparece arriba a la derecha, pegado a su encabezado.
+    esquina = {"x": caja["x"] + caja["width"], "y": caja["y"] - 8}
 
     def pasar_mouse():
-        """Pasa el mouse por el centro y luego por la esquina de arriba a la
-        derecha de la tabla, que es donde Power BI muestra su botón «…»."""
-        pagina.mouse.move(caja["x"] + caja["width"] / 2, caja["y"] + caja["height"] / 2)
-        pagina.wait_for_timeout(400)
         titulo.hover()
-        pagina.mouse.move(esquina["x"], esquina["y"])
+        pagina.mouse.move(esquina["x"], esquina["y"] + 12)
         pagina.wait_for_timeout(1_000)
 
     pasar_mouse()
     foto.tomar("mouse_sobre_tabla")
 
-    # El botón "…" puede encontrarse de varias formas (por su nombre o por los
-    # nombres internos de Power BI). Juntamos TODOS los que se ven en pantalla.
     selectores = [
         tablero.get_by_role("button", name=TEXTO_MAS_OPCIONES),
         tablero.locator("[data-testid='visual-more-options-btn']"),
@@ -278,44 +309,48 @@ def abrir_menu_de_la_tabla(pagina, tablero, foto, ancla="Tabla de resultados"):
     botones, vistos = [], set()
     for selector in selectores:
         for boton in selector.all():
-            caja = boton.bounding_box() if boton.is_visible() else None
-            if caja:
-                llave = (round(caja["x"]), round(caja["y"]))
+            caja_b = boton.bounding_box() if boton.is_visible() else None
+            if caja_b:
+                llave = (round(caja_b["x"]), round(caja_b["y"]))
                 if llave not in vistos:          # el mismo botón puede salir dos veces
                     vistos.add(llave)
-                    botones.append((boton, caja))
+                    botones.append((boton, caja_b))
     if not botones:
         raise RuntimeError("No encontré el botón «…» (Más opciones) de la tabla.")
-
-    # Lección del primer viaje al tablero de energía: en una página con varias
-    # gráficas, el último "…" no siempre es el de la tabla. Por eso los probamos
-    # del MÁS CERCANO a la tabla al más lejano, y nos quedamos con el primero
-    # cuyo menú tenga "Exportar datos". Si el menú no la tiene, lo cerramos.
-    # (Ojo: el panel "Filtros" de la derecha también tiene un «…»; en la primera
-    # corrida real el robot abrió ese por error. Por eso medimos la distancia
-    # a la esquina de la tabla.)
     botones.sort(key=lambda bc: (bc[1]["x"] - esquina["x"]) ** 2 + (bc[1]["y"] - esquina["y"]) ** 2)
+
     for intento, (boton, _) in enumerate(botones, start=1):
-        pasar_mouse()                        # que se vean los botones de la tabla
+        pasar_mouse()
         try:
             boton.click(timeout=ESPERA_CORTA)
         except Exception:
             continue
         pagina.wait_for_timeout(1_200)
-        if tablero.get_by_text(TEXTO_EXPORTAR_DATOS).first.is_visible():
-            print(f"   menú correcto en el intento {intento} de {len(botones)}")
-            foto.tomar("menu_abierto")
+        if opcion_visible(tablero, TEXTO_EXPORTAR_DATOS) is None:
+            foto.tomar(f"menu_sin_exportar_{intento}")
+            pagina.keyboard.press("Escape")          # este no era: cerramos su menú
+            cerrar_ventanitas(pagina, tablero)
+            continue
+        foto.tomar(f"menu_con_exportar_{intento}")
+        exportar(pagina, tablero, foto, ruta_temporal)
+        try:
+            revisar(ruta_temporal)
+            print(f"   era la tabla correcta (botón {intento} de {len(botones)})")
             return
-        foto.tomar(f"menu_sin_exportar_{intento}")
-        pagina.keyboard.press("Escape")          # este no era: cerramos su menú
-        cerrar_ventanitas(pagina, tablero)
-        pagina.wait_for_timeout(600)
-    raise RuntimeError(f"Probé {len(botones)} botones «…» y ninguno tenía «Exportar datos».")
+        except Exception as error:
+            print(f"   el botón {intento} no era el de la tabla ({error}); pruebo otro")
+            pagina.keyboard.press("Escape")
+            cerrar_ventanitas(pagina, tablero)
+            pagina.wait_for_timeout(800)
+    raise RuntimeError(f"Probé {len(botones)} botones «…» y ninguno exportó la tabla correcta.")
 
 
 def exportar(pagina, tablero, foto, ruta_temporal):
     """Hace clic en "Exportar datos" y luego en el botón "Exportar"."""
-    tablero.get_by_text(TEXTO_EXPORTAR_DATOS).first.click(timeout=ESPERA_CORTA)
+    opcion = opcion_visible(tablero, TEXTO_EXPORTAR_DATOS)
+    if opcion is None:
+        raise RuntimeError("No veo la opción «Exportar datos» en el menú.")
+    opcion.click(timeout=ESPERA_CORTA)
     pagina.wait_for_timeout(2_000)
     foto.tomar("ventana_exportar")
 
@@ -363,6 +398,8 @@ def revisar_energia(ruta):
     """Comprueba que el archivo de ENERGÍA INYECTADA sea el correcto."""
     from reporte_energia_inyectada import leer_energia
     tabla = leer_energia(ruta)
+    if not {"punto", "fuente"} <= set(tabla.columns):
+        raise RuntimeError("El archivo no trae las columnas de punto y fuente: no es la tabla.")
     if len(tabla) < 1000:
         raise RuntimeError(f"El archivo tiene muy pocas filas ({len(tabla)}).")
     if tabla["punto"].nunique() < 5:
@@ -436,11 +473,8 @@ def descargar_mercado(navegador, ficha):
             print("3. Escribiendo el rango de fechas...")
             poner_fechas(pagina, tablero, foto, *ficha["fechas"])
 
-        print("4. Abriendo el menú de la tabla...")
-        abrir_menu_de_la_tabla(pagina, tablero, foto, ancla)
-
-        print("5. Exportando los datos...")
-        exportar(pagina, tablero, foto, temporal)
+        print("4. Buscando la tabla y exportando sus datos...")
+        exportar_tabla(pagina, tablero, foto, ancla, temporal, ficha["revisar"])
     except Exception as error:
         foto.tomar("ERROR")
         print(f"EL ROBOT SE PERDIÓ en el mercado {nombre}: {error}")
@@ -449,7 +483,7 @@ def descargar_mercado(navegador, ficha):
     finally:
         contexto.close()
 
-    print("6. Revisando el archivo...")
+    print("5. Revisando el archivo...")
     try:
         ficha["revisar"](temporal)
     except Exception as error:

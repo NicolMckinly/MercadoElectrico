@@ -307,3 +307,8 @@ solo el lado derecho en el YAML (`${{ secrets.NOMBRE }}`).
    permite acceso automático (robots); la de Información Suministro sí.
 5. **Histórico**: guardar una copia de los datos de cada mes para detectar
    registros tardíos y revisiones de meses anteriores.
+
+### Lecciones del robot de energía (segunda corrida real, 9 dic 2026)
+- Al cerrar el calendario, un clic en el MEDIO del vidrio cayó sobre una barra de la gráfica y filtró el tablero a un solo día. Ahora `cerrar_ventanitas` hace clic en la esquina (3,3) y `limpiar_seleccion` hace clic en un lugar vacío antes de exportar.
+- El «…» de la gráfica también tiene "Exportar datos". `exportar_tabla` prueba los «…» del más cercano al encabezado de la tabla al más lejano, exporta y revisa el archivo (`revisar_energia` exige columnas punto y fuente); si no sirve, prueba el siguiente.
+- Solo se usa la opción "Exportar datos" que está VISIBLE (hay una por menú).

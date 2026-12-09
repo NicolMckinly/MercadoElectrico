@@ -273,76 +273,150 @@ def limpiar_seleccion(pagina, tablero):
     pagina.wait_for_timeout(1_500)
 
 
+BOTONES_MENU_CSS = ("button.vcMenuBtn, [data-testid='visual-more-options-btn'], "
+                    "button[aria-label*='opciones' i], button[aria-label*='options' i]")
+
+# Este pedacito corre DENTRO del navegador. Parte del encabezado de la tabla y
+# va subiendo, "cajita por cajita", hasta la primera que tenga un botón «…».
+# Esa cajita es la de la tabla, así que ese «…» es el de la tabla (y no el de
+# la gráfica, que vive en otra cajita). Le pone una marca para encontrarlo.
+MARCAR_MENU_DE_LA_TABLA = """(ancla, css) => {
+    document.querySelectorAll('[data-robot]').forEach(e => e.removeAttribute('data-robot'));
+    let caja = ancla.parentElement;
+    while (caja && caja !== document.body) {
+        const botones = caja.querySelectorAll(css);
+        if (botones.length) {
+            botones[botones.length - 1].setAttribute('data-robot', 'menu-tabla');
+            caja.setAttribute('data-robot', 'caja-tabla');
+            return true;
+        }
+        caja = caja.parentElement;
+    }
+    return false;
+}"""
+
+
+def cerrar_menu(pagina, tablero):
+    """Cierra el menú «…» que quedó abierto (y el aviso de "Exportación correcta").
+
+    Lección de la tercera corrida real: después de exportar, el menú de la
+    gráfica se quedó abierto y el robot lo volvió a usar con los otros botones.
+    """
+    for _ in range(3):
+        pagina.keyboard.press("Escape")
+        pagina.wait_for_timeout(500)
+        if opcion_visible(tablero, TEXTO_EXPORTAR_DATOS) is None:
+            break
+        limpiar_seleccion(pagina, tablero)       # clic en un lugar vacío
+    cerrar_ventanitas(pagina, tablero)
+    for equis in tablero.get_by_role("button", name=re.compile(r"cerrar|close", re.I)).all():
+        try:
+            if equis.is_visible():
+                equis.click(timeout=1_500)
+        except Exception:
+            pass
+
+
+def probar_menu(pagina, tablero, foto, nombre, ruta_temporal, revisar):
+    """Si hay un menú abierto con "Exportar datos", exporta y revisa el archivo."""
+    pagina.wait_for_timeout(1_200)
+    if opcion_visible(tablero, TEXTO_EXPORTAR_DATOS) is None:
+        foto.tomar(f"menu_sin_exportar_{nombre}")
+        cerrar_menu(pagina, tablero)
+        return False
+    foto.tomar(f"menu_con_exportar_{nombre}")
+    exportar(pagina, tablero, foto, ruta_temporal)
+    try:
+        revisar(ruta_temporal)
+        print(f"   era la tabla correcta ({nombre})")
+        return True
+    except Exception as error:
+        print(f"   {nombre}: no era la tabla ({error})")
+        cerrar_menu(pagina, tablero)
+        return False
+
+
 def exportar_tabla(pagina, tablero, foto, ancla, ruta_temporal, revisar):
     """Encuentra el «…» de la tabla, exporta sus datos y revisa el archivo.
 
     Lecciones de las corridas reales en el tablero de energía:
-      - la página tiene varios «…» (el del panel Filtros, el de la gráfica, el
-        de la tabla). El de la gráfica también tiene "Exportar datos", pero
-        exporta la gráfica, no la tabla;
-      - por eso probamos los «…» del más cercano al encabezado de la tabla al
-        más lejano, exportamos y REVISAMOS el archivo. Si no es el de la
-        tabla, lo descartamos y probamos el siguiente.
+      - la página tiene varios «…» (panel Filtros, gráfica, tabla). El de la
+        gráfica también tiene "Exportar datos", pero exporta la gráfica;
+      - el «…» de la tabla está escondido hasta que el mouse pasa por encima;
+      - después de exportar, el menú se queda abierto: hay que cerrarlo.
+    Por eso, cada archivo se REVISA y, si no es la tabla, se prueba otro camino.
     """
     cerrar_ventanitas(pagina, tablero)       # que nada tape la tabla
     limpiar_seleccion(pagina, tablero)       # que el tablero no quede filtrado
     titulo = tablero.get_by_text(ancla, exact=True).last
     titulo.wait_for(timeout=ESPERA_LARGA)
+    for candidato in tablero.get_by_text(ancla, exact=True).all():
+        if candidato.is_visible():
+            titulo = candidato
     caja = titulo.bounding_box()
-    # El «…» de una tabla aparece arriba a la derecha, pegado a su encabezado.
-    esquina = {"x": caja["x"] + caja["width"], "y": caja["y"] - 8}
 
     def pasar_mouse():
         titulo.hover()
-        pagina.mouse.move(esquina["x"], esquina["y"] + 12)
+        pagina.wait_for_timeout(400)
+        pagina.mouse.move(caja["x"] + caja["width"] / 2, caja["y"] + caja["height"] + 25)
+        pagina.wait_for_timeout(400)
+        pagina.mouse.move(caja["x"] + caja["width"] - 5, caja["y"] + 3)
         pagina.wait_for_timeout(1_000)
 
+    # --- Plan 1: el «…» que vive en la misma cajita que la tabla -----------
     pasar_mouse()
     foto.tomar("mouse_sobre_tabla")
+    if titulo.evaluate(MARCAR_MENU_DE_LA_TABLA, BOTONES_MENU_CSS):
+        print("   encontré el «…» que pertenece a la tabla")
+        boton = tablero.locator("[data-robot='menu-tabla']")
+        for forma in ("normal", "forzado", "por dentro"):
+            pasar_mouse()
+            try:
+                if forma == "normal":
+                    boton.click(timeout=ESPERA_CORTA)
+                elif forma == "forzado":
+                    boton.click(timeout=ESPERA_CORTA, force=True)
+                else:
+                    boton.evaluate("b => b.click()")
+            except Exception:
+                continue
+            if probar_menu(pagina, tablero, foto, f"tabla_{forma}", ruta_temporal, revisar):
+                return
+    else:
+        print("   no encontré un «…» dentro de la cajita de la tabla")
 
-    selectores = [
-        tablero.get_by_role("button", name=TEXTO_MAS_OPCIONES),
-        tablero.locator("[data-testid='visual-more-options-btn']"),
-        tablero.locator(".vcMenuBtn"),
-        tablero.locator("button[aria-label*='opciones' i], button[aria-label*='options' i]"),
-    ]
+    # --- Plan 2: clic derecho sobre una fila de la tabla ------------------
+    try:
+        pagina.mouse.click(caja["x"] + caja["width"] / 2, caja["y"] + caja["height"] + 25,
+                           button="right")
+        if probar_menu(pagina, tablero, foto, "clic_derecho", ruta_temporal, revisar):
+            return
+    except Exception:
+        cerrar_menu(pagina, tablero)
+
+    # --- Plan 3: probar los demás «…», del más cercano al más lejano ---------
+    esquina = {"x": caja["x"] + caja["width"], "y": caja["y"] - 8}
+    pasar_mouse()
     botones, vistos = [], set()
-    for selector in selectores:
-        for boton in selector.all():
-            caja_b = boton.bounding_box() if boton.is_visible() else None
-            if caja_b:
-                llave = (round(caja_b["x"]), round(caja_b["y"]))
-                if llave not in vistos:          # el mismo botón puede salir dos veces
-                    vistos.add(llave)
-                    botones.append((boton, caja_b))
-    if not botones:
-        raise RuntimeError("No encontré el botón «…» (Más opciones) de la tabla.")
+    for boton in tablero.locator(BOTONES_MENU_CSS).all() + \
+            tablero.get_by_role("button", name=TEXTO_MAS_OPCIONES).all():
+        caja_b = boton.bounding_box() if boton.is_visible() else None
+        if caja_b:
+            llave = (round(caja_b["x"]), round(caja_b["y"]))
+            if llave not in vistos:          # el mismo botón puede salir dos veces
+                vistos.add(llave)
+                botones.append((boton, caja_b))
     botones.sort(key=lambda bc: (bc[1]["x"] - esquina["x"]) ** 2 + (bc[1]["y"] - esquina["y"]) ** 2)
-
     for intento, (boton, _) in enumerate(botones, start=1):
+        cerrar_menu(pagina, tablero)
         pasar_mouse()
         try:
             boton.click(timeout=ESPERA_CORTA)
         except Exception:
             continue
-        pagina.wait_for_timeout(1_200)
-        if opcion_visible(tablero, TEXTO_EXPORTAR_DATOS) is None:
-            foto.tomar(f"menu_sin_exportar_{intento}")
-            pagina.keyboard.press("Escape")          # este no era: cerramos su menú
-            cerrar_ventanitas(pagina, tablero)
-            continue
-        foto.tomar(f"menu_con_exportar_{intento}")
-        exportar(pagina, tablero, foto, ruta_temporal)
-        try:
-            revisar(ruta_temporal)
-            print(f"   era la tabla correcta (botón {intento} de {len(botones)})")
+        if probar_menu(pagina, tablero, foto, f"boton_{intento}", ruta_temporal, revisar):
             return
-        except Exception as error:
-            print(f"   el botón {intento} no era el de la tabla ({error}); pruebo otro")
-            pagina.keyboard.press("Escape")
-            cerrar_ventanitas(pagina, tablero)
-            pagina.wait_for_timeout(800)
-    raise RuntimeError(f"Probé {len(botones)} botones «…» y ninguno exportó la tabla correcta.")
+    raise RuntimeError("Probé todos los caminos y ninguno exportó la tabla correcta.")
 
 
 def exportar(pagina, tablero, foto, ruta_temporal):

@@ -260,6 +260,20 @@ solo el lado derecho en el YAML (`${{ secrets.NOMBRE }}`).
 - SIN archivo de constancia (el usuario no la quiso): la señal de "ya se
   envió" es el propio `datos/energia_inyectada.xlsx`, que solo se guarda en
   el repo cuando se envía el informe del mes pasado.
+- Primera corrida real (09/12/2026): el robot abrió un «…» cuyo menú no tenía
+  "Exportar datos" (otra gráfica de la página). Arreglo en
+  `abrir_menu_de_la_tabla`: junta todos los «…» visibles, los ordena del más
+  cercano al texto ancla al más lejano y se queda con el primero cuyo menú
+  tenga "Exportar datos" (si no, Escape y el siguiente). Fotos
+  `menu_sin_exportar_N`. Las fotos de esa corrida mostraron que el «…» abierto
+  era el del panel "Filtros" (menú "Ordenar de la A a la Z"): ahora se mide
+  la distancia a la esquina superior derecha del contenedor de la tabla
+  (clase visualContainer) y se pasa el mouse por el centro y esa esquina.
+  Las mismas fotos mostraron que al robot el tablero le abrió con fechas
+  01/12/2025–28/02/2026: la ficha de energía ahora escribe fechas (día 1 del
+  mismo mes del año pasado → hoy) y `revisar_energia` rechaza el archivo si
+  no llega al menos al último día del antepenúltimo mes. Falta confirmarlo
+  con la siguiente corrida real.
 - Robot: `descargar_bec.py --solo energia` (ficha con `ancla: "Energía (MBTU)"`
   y `solo_si_se_pide: True`, así sin --solo sigue bajando solo primario y
   secundario). `esperar_tabla`, `abrir_tablero` y `abrir_menu_de_la_tabla`

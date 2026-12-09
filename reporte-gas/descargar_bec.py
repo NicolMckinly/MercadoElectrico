@@ -247,28 +247,70 @@ def abrir_menu_de_la_tabla(pagina, tablero, foto, ancla="Tabla de resultados"):
     cerrar_ventanitas(pagina, tablero)       # que nada tape la tabla
     titulo = tablero.get_by_text(ancla, exact=True).last
     titulo.wait_for(timeout=ESPERA_LARGA)
-    titulo.hover()                       # al pasar el mouse aparecen los botones
-    pagina.wait_for_timeout(1_500)
+
+    # El "cuadro" completo de la tabla (en Power BI cada gráfica o tabla vive
+    # en su propio contenedor). Si no lo encontramos, usamos el texto ancla.
+    contenedor = titulo.locator("xpath=ancestor::*[contains(@class,'visualContainer') or "
+                                "contains(@class,'visual-container')][1]")
+    caja = (contenedor.bounding_box() if contenedor.count() else None) or titulo.bounding_box()
+    esquina = {"x": caja["x"] + caja["width"] - 15, "y": caja["y"] + 10}
+
+    def pasar_mouse():
+        """Pasa el mouse por el centro y luego por la esquina de arriba a la
+        derecha de la tabla, que es donde Power BI muestra su botón «…»."""
+        pagina.mouse.move(caja["x"] + caja["width"] / 2, caja["y"] + caja["height"] / 2)
+        pagina.wait_for_timeout(400)
+        titulo.hover()
+        pagina.mouse.move(esquina["x"], esquina["y"])
+        pagina.wait_for_timeout(1_000)
+
+    pasar_mouse()
     foto.tomar("mouse_sobre_tabla")
 
-    # El botón "…" puede encontrarse de varias formas. Las probamos en
-    # orden, como buscar unas llaves: primero en el bolsillo, luego en la
-    # mesa, luego en el cajón. Usamos la primera que aparezca en pantalla.
-    candidatos = [
-        tablero.get_by_role("button", name=TEXTO_MAS_OPCIONES),     # por su nombre
-        tablero.locator("[data-testid='visual-more-options-btn']"),  # nombres internos
-        tablero.locator(".vcMenuBtn"),                               # de Power BI
+    # El botón "…" puede encontrarse de varias formas (por su nombre o por los
+    # nombres internos de Power BI). Juntamos TODOS los que se ven en pantalla.
+    selectores = [
+        tablero.get_by_role("button", name=TEXTO_MAS_OPCIONES),
+        tablero.locator("[data-testid='visual-more-options-btn']"),
+        tablero.locator(".vcMenuBtn"),
         tablero.locator("button[aria-label*='opciones' i], button[aria-label*='options' i]"),
     ]
-    for boton in candidatos:
-        visibles = [b for b in boton.all() if b.is_visible()]
-        if visibles:
-            visibles[-1].click(timeout=ESPERA_CORTA)    # el último = el de la tabla
-            break
-    else:
+    botones, vistos = [], set()
+    for selector in selectores:
+        for boton in selector.all():
+            caja = boton.bounding_box() if boton.is_visible() else None
+            if caja:
+                llave = (round(caja["x"]), round(caja["y"]))
+                if llave not in vistos:          # el mismo botón puede salir dos veces
+                    vistos.add(llave)
+                    botones.append((boton, caja))
+    if not botones:
         raise RuntimeError("No encontré el botón «…» (Más opciones) de la tabla.")
-    pagina.wait_for_timeout(1_000)
-    foto.tomar("menu_abierto")
+
+    # Lección del primer viaje al tablero de energía: en una página con varias
+    # gráficas, el último "…" no siempre es el de la tabla. Por eso los probamos
+    # del MÁS CERCANO a la tabla al más lejano, y nos quedamos con el primero
+    # cuyo menú tenga "Exportar datos". Si el menú no la tiene, lo cerramos.
+    # (Ojo: el panel "Filtros" de la derecha también tiene un «…»; en la primera
+    # corrida real el robot abrió ese por error. Por eso medimos la distancia
+    # a la esquina de la tabla.)
+    botones.sort(key=lambda bc: (bc[1]["x"] - esquina["x"]) ** 2 + (bc[1]["y"] - esquina["y"]) ** 2)
+    for intento, (boton, _) in enumerate(botones, start=1):
+        pasar_mouse()                        # que se vean los botones de la tabla
+        try:
+            boton.click(timeout=ESPERA_CORTA)
+        except Exception:
+            continue
+        pagina.wait_for_timeout(1_200)
+        if tablero.get_by_text(TEXTO_EXPORTAR_DATOS).first.is_visible():
+            print(f"   menú correcto en el intento {intento} de {len(botones)}")
+            foto.tomar("menu_abierto")
+            return
+        foto.tomar(f"menu_sin_exportar_{intento}")
+        pagina.keyboard.press("Escape")          # este no era: cerramos su menú
+        cerrar_ventanitas(pagina, tablero)
+        pagina.wait_for_timeout(600)
+    raise RuntimeError(f"Probé {len(botones)} botones «…» y ninguno tenía «Exportar datos».")
 
 
 def exportar(pagina, tablero, foto, ruta_temporal):
@@ -325,6 +367,15 @@ def revisar_energia(ruta):
         raise RuntimeError(f"El archivo tiene muy pocas filas ({len(tabla)}).")
     if tabla["punto"].nunique() < 5:
         raise RuntimeError("El archivo trae muy pocos puntos; parece que quedó filtrado.")
+    # Los datos deben llegar, como mínimo, hasta el último día del antepenúltimo
+    # mes (hoy, 9 de diciembre: al menos hasta el 31 de octubre). Si llegan menos,
+    # las fechas del tablero no quedaron bien y no reemplazamos los datos buenos.
+    from datetime import timedelta
+    inicio_mes = date.today().replace(day=1)
+    limite = (inicio_mes - timedelta(days=1)).replace(day=1) - timedelta(days=1)
+    if tabla["fecha"].max().date() < limite:
+        raise RuntimeError(f"Los datos solo llegan hasta el {tabla['fecha'].max():%d/%m/%Y}: "
+                           f"parece que las fechas del tablero no quedaron bien.")
     print(f"   archivo revisado: {len(tabla)} filas, {tabla['punto'].nunique()} puntos, "
           f"días del {tabla['fecha'].min():%d/%m/%Y} al {tabla['fecha'].max():%d/%m/%Y}")
 
@@ -347,7 +398,12 @@ MERCADOS = [
     # con --solo energia, así los otros reportes no cambian en nada.
     # Este tablero ya trae los últimos 12 meses: no hay que poner fechas.
     {"nombre": "energia", "url": URL_BEC_ENERGIA,
-     "pestana_puntos": False, "fechas": None, "solo_si_se_pide": True,
+     "pestana_puntos": False, "solo_si_se_pide": True,
+     # Lección de la primera corrida real: al robot el tablero le abrió con
+     # un rango de solo 3 meses (dic-2025 a feb-2026), no con los últimos 12.
+     # Por eso escribimos las fechas: desde el día 1 del mismo mes del año
+     # pasado hasta hoy (el robot las ajusta al rango que permita el tablero).
+     "fechas": (date(hoy.year - 1, hoy.month, 1), hoy),
      "ancla": "Energía (MBTU)",          # encabezado de la tabla (no tiene título)
      "destino": os.path.join(config.CARPETA_DATOS, "energia_inyectada.xlsx"),
      "revisar": revisar_energia},

@@ -9,11 +9,14 @@ archivos vive dentro de Shadow DOM, por eso hay que buscarla con
 JavaScript en vez de con los metodos normales de Selenium).
 
 NOTA para Nicol: si la pagina de XM tiene una falla pasajera (por
-ejemplo, responde "Service unavailable"), el script ahora espera unos
-segundos y vuelve a intentar cargarla, hasta 3 veces, antes de darse
-por vencido. Si aun asi falla, el workflow de GitHub Actions guarda una
-captura de pantalla y el HTML completo de la pagina como "artifacts"
-para que los revisemos juntas.
+ejemplo, responde "Service unavailable"), el script espera unos
+segundos y vuelve a intentar cargarla, hasta 5 veces, antes de darse
+por vencido. Ademas, despues de cada descarga cierra automaticamente
+la ventanita de "descarga exitosa" que XM muestra, porque si se queda
+abierta tapa el boton de "Descargar" del siguiente archivo. Si aun asi
+falla, el workflow de GitHub Actions guarda una captura de pantalla y
+el HTML completo de la pagina como "artifacts" para que los revisemos
+juntas.
 """
 
 import os
@@ -22,12 +25,14 @@ import glob
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import (
     TimeoutException,
     NoSuchElementException,
     StaleElementReferenceException,
+    ElementClickInterceptedException,
 )
 
 URL_INFORMES = "https://www.xm.com.co/administraci%C3%B3n-financiera/limitaci%C3%B3n-de-suministro/informes-limitaci%C3%B3n-de-suministro"
@@ -47,8 +52,8 @@ UA_REALISTA = (
 # Cuantas veces reintentar cargar la pagina si viene con una falla
 # pasajera (por ejemplo "Service unavailable"), y cuanto esperar entre
 # un intento y el siguiente.
-INTENTOS_MAXIMOS_CARGA_PAGINA = 3
-ESPERA_ENTRE_INTENTOS_SEGUNDOS = 20
+INTENTOS_MAXIMOS_CARGA_PAGINA = 5
+ESPERA_ENTRE_INTENTOS_SEGUNDOS = 30
 
 # Textos que, si aparecen en el titulo de la pagina, indican que XM
 # tuvo una falla momentanea (no un problema de nuestro codigo).
@@ -139,6 +144,43 @@ def _cerrar_popup_si_aparece(navegador):
         time.sleep(1)
     except (TimeoutException, NoSuchElementException):
         pass  # no salio el popup, seguimos normal
+
+
+def _cerrar_modal_descarga_si_aparece(navegador, tiempo_espera=3):
+    """
+    Cierra el modal de 'descarga exitosa' que XM muestra despues de
+    descargar un archivo. Si se queda abierto, tapa el boton
+    'Descargar' del siguiente archivo e impide hacerle clic
+    (ElementClickInterceptedException).
+    """
+    try:
+        boton_cerrar = WebDriverWait(navegador, tiempo_espera).until(
+            EC.element_to_be_clickable((
+                By.XPATH,
+                "//*[contains(@aria-labelledby,'modal-descarga-exitosa') or contains(@class,'modal-descarga-exitosa')]"
+                "//button[contains(@class,'close') or contains(@aria-label,'Close') "
+                "or contains(text(),'Cerrar') or contains(text(),'Aceptar') or contains(text(),'OK')]"
+            ))
+        )
+        boton_cerrar.click()
+        time.sleep(1)
+        return True
+    except (TimeoutException, NoSuchElementException):
+        pass
+
+    # Si no encontramos un boton de cerrar reconocible pero el modal
+    # sigue presente, probamos con la tecla Escape como respaldo.
+    try:
+        hay_modal = navegador.find_elements(
+            By.XPATH, "//*[contains(@aria-labelledby,'modal-descarga-exitosa') or contains(@class,'modal-descarga-exitosa')]"
+        )
+        if hay_modal:
+            navegador.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
+            time.sleep(1)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _guardar_diagnostico(navegador, sufijo=""):
@@ -233,6 +275,14 @@ def _esperar_archivo_descargado(carpeta, archivos_antes, tiempo_maximo=40):
     )
 
 
+def _buscar_boton_por_fragmento(botones, fragmento_busqueda):
+    for entrada in botones:
+        texto_fila = entrada.get("textoFila", "")
+        if fragmento_busqueda.lower() in texto_fila.lower():
+            return entrada.get("elemento")
+    return None
+
+
 def descargar_archivos(carpeta_destino="."):
     """
     Descarga los dos archivos y los guarda en carpeta_destino con los
@@ -250,12 +300,12 @@ def descargar_archivos(carpeta_destino="."):
         botones = _buscar_botones_descarga(navegador)
 
         for nombre_archivo, fragmento_busqueda in ARCHIVOS_A_DESCARGAR.items():
-            elemento_boton = None
-            for entrada in botones:
-                texto_fila = entrada.get("textoFila", "")
-                if fragmento_busqueda.lower() in texto_fila.lower():
-                    elemento_boton = entrada.get("elemento")
-                    break
+            # Por si quedo abierta la ventanita de "descarga exitosa"
+            # del archivo anterior, la cerramos antes de buscar/hacer
+            # clic en el siguiente boton.
+            _cerrar_modal_descarga_si_aparece(navegador)
+
+            elemento_boton = _buscar_boton_por_fragmento(botones, fragmento_busqueda)
 
             if elemento_boton is None:
                 _guardar_diagnostico(navegador, sufijo="_no_encontrado")
@@ -271,15 +321,13 @@ def descargar_archivos(carpeta_destino="."):
 
             try:
                 elemento_boton.click()
-            except StaleElementReferenceException:
-                # La pagina pudo haber vuelto a renderizar la fila; buscamos otra vez.
+            except (StaleElementReferenceException, ElementClickInterceptedException) as error:
+                # La pagina pudo haber vuelto a renderizar la fila, o
+                # un modal (como el de "descarga exitosa") quedo
+                # tapando el boton. Lo cerramos y reintentamos.
+                _cerrar_modal_descarga_si_aparece(navegador)
                 botones = _buscar_botones_descarga(navegador)
-                elemento_boton = None
-                for entrada in botones:
-                    texto_fila = entrada.get("textoFila", "")
-                    if fragmento_busqueda.lower() in texto_fila.lower():
-                        elemento_boton = entrada.get("elemento")
-                        break
+                elemento_boton = _buscar_boton_por_fragmento(botones, fragmento_busqueda)
                 if elemento_boton is None:
                     raise
                 elemento_boton.click()
@@ -293,6 +341,10 @@ def descargar_archivos(carpeta_destino="."):
                 os.rename(ruta_descargada, ruta_destino)
 
             rutas_guardadas[nombre_archivo] = ruta_destino
+
+            # Cerramos la ventanita de "descarga exitosa" de ESTE
+            # archivo antes de pasar al siguiente.
+            _cerrar_modal_descarga_si_aparece(navegador)
 
     finally:
         navegador.quit()

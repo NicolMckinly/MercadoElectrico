@@ -3,7 +3,7 @@ name: Limitación de suministro semanal
 on:
   schedule:
     # 17:00 UTC = 12:00 m. (mediodía) hora Colombia, todos los viernes
-    - cron: "0 17 * * 5"
+    - cron: "0 21 * * 4"
   workflow_dispatch: {}  # permite lanzarlo manualmente desde la pestaña Actions, para probar
 
 jobs:
